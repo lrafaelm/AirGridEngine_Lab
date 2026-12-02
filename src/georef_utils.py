@@ -480,9 +480,55 @@ def guardar_json_atomico(ruta: Path, data: dict[str, Any]) -> None:
 
 
 def cargar_gcps_csv(csv_path: Path, epsg_destino: int) -> list[dict[str, Any]]:
-    """Carga puntos de control (GCPs) desde CSV (id,x,y,z o id,lat,lon,alt) en UTM destino."""
+    """Carga puntos de control (GCPs) desde CSV o formato ODM gcp_file.txt/gcp_list.txt."""
     if not csv_path.is_file():
         raise FileNotFoundError(f"Archivo GCP no encontrado: {csv_path}")
+
+    lineas = [
+        ln.strip()
+        for ln in csv_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    if not lineas:
+        raise ValueError(f"El archivo GCP esta vacio: {csv_path}")
+
+    # Deteccion automatica de formato ODM gcp_list.txt / gcp_file.txt
+    primera = lineas[0]
+    if (
+        primera.startswith("+proj=")
+        or primera.upper().startswith("EPSG:")
+        or primera.upper().startswith("WGS84")
+    ):
+        src_crs = CRS.from_epsg(4326) if primera.upper().startswith("WGS84") else CRS.from_user_input(primera)
+        dst_crs = CRS.from_epsg(epsg_destino)
+        transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+        unicos: dict[tuple[float, float, float], dict[str, Any]] = {}
+        for ln in lineas[1:]:
+            parts = ln.split()
+            if len(parts) < 3:
+                continue
+            x_raw = _parse_float(parts[0])
+            y_raw = _parse_float(parts[1])
+            z_raw = _parse_float(parts[2])
+            if x_raw is None or y_raw is None or z_raw is None:
+                continue
+            clave = (round(x_raw, 3), round(y_raw, 3), round(z_raw, 3))
+            if clave not in unicos:
+                easting, northing = transformer.transform(float(x_raw), float(y_raw))
+                gcp_label = to_ascii_clean(parts[6]) if len(parts) >= 7 else f"GCP_{len(unicos) + 1}"
+                unicos[clave] = {
+                    "id": gcp_label,
+                    "easting": float(easting),
+                    "northing": float(northing),
+                    "z_m": float(z_raw),
+                    "observaciones": 1,
+                }
+            else:
+                unicos[clave]["observaciones"] += 1
+        gcps_odm = list(unicos.values())
+        if not gcps_odm:
+            raise ValueError(f"No se encontraron GCPs validos en formato ODM: {csv_path}")
+        return gcps_odm
 
     gcps: list[dict[str, Any]] = []
     transformer = Transformer.from_crs(

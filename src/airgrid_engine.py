@@ -140,10 +140,10 @@ def cargar_o_crear_checkpoint(
         "run_id": to_ascii_clean(run_dir.name),
         "creado_utc": utc_now_iso(),
         "ultima_actualizacion_utc": utc_now_iso(),
-        "carpeta_entrada": to_ascii_clean(str(Path(entrada).resolve())),
+        "carpeta_entrada": str(Path(entrada).resolve()),
         "perfil": perfil,
         "parametros_perfil": PERFILES[perfil],
-        "gcps": to_ascii_clean(str(Path(gcps).resolve())) if gcps else None,
+        "gcps": str(Path(gcps).resolve()) if gcps else None,
         "epsg": epsg,
         "forzar_cpu": bool(forzar_cpu),
         "limpiar_intermedios": bool(limpiar_intermedios),
@@ -179,9 +179,9 @@ def actualizar_etapa(
     if tiempo_seg is not None:
         info["tiempo_seg"] = round(float(tiempo_seg), 2)
     if carpeta is not None:
-        info["carpeta"] = to_ascii_clean(str(carpeta))
+        info["carpeta"] = str(carpeta)
     if metricas_path is not None and metricas_path.is_file():
-        info["metricas"] = to_ascii_clean(str(metricas_path))
+        info["metricas"] = str(metricas_path)
     info["error"] = to_ascii_clean(error) if error else None
     ckpt["ultima_actualizacion_utc"] = utc_now_iso()
     guardar_json_atomico(run_dir / "checkpoint.json", ckpt)

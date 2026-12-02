@@ -444,11 +444,15 @@ def main() -> int:
 
     # Inicializar OPENCV desde calibracion XMP de fabrica si existe y single_camera esta activo
     xmp_cam = extraer_parametros_camara_xmp(input_dir)
+    rtk_fijo = bool(xmp_cam and xmp_cam.get("rtk_flag") == "50")
     camera_params_csv: str | None = None
     if usar_single_camera and args.camera_model == "OPENCV" and xmp_cam is not None:
         camera_params_csv = (
             f"{xmp_cam['fx']},{xmp_cam['fy']},{xmp_cam['cx']},{xmp_cam['cy']},0,0,0,0"
         )
+
+    prior_std_xy = 0.03 if (rtk_fijo and args.prior_std_xy == 0.15) else args.prior_std_xy
+    prior_std_z = 0.05 if (rtk_fijo and args.prior_std_z == 0.15) else args.prior_std_z
 
     if args.refinar_focal == "on":
         refinar_focal = True
@@ -553,8 +557,8 @@ def main() -> int:
                 spatial_dist_m=args.spatial_dist_m,
                 poses_proyectadas=geo_info["poses"] if geo_info else None,
                 ref_txt_path=ref_txt_path,
-                prior_std_xy=args.prior_std_xy,
-                prior_std_z=args.prior_std_z,
+                prior_std_xy=prior_std_xy,
+                prior_std_z=prior_std_z,
                 max_error_alineado=args.max_error_alineado,
                 refinar_focal=refinar_focal,
             )
@@ -585,8 +589,8 @@ def main() -> int:
                 spatial_dist_m=args.spatial_dist_m,
                 poses_proyectadas=geo_info["poses"] if geo_info else None,
                 ref_txt_path=ref_txt_path,
-                prior_std_xy=args.prior_std_xy,
-                prior_std_z=args.prior_std_z,
+                prior_std_xy=prior_std_xy,
+                prior_std_z=prior_std_z,
                 max_error_alineado=args.max_error_alineado,
                 refinar_focal=refinar_focal,
             )
@@ -652,6 +656,7 @@ def main() -> int:
         "focal_mm": meta_camara["focal_mm"],
         "resolucion_px": meta_camara["resolucion_px"],
         "gps_en_exif": meta_camara["gps_en_exif"],
+        "rtk_fijo_detectado": rtk_fijo,
         "georreferenciado": bool(res_sfm and res_sfm["georref_ok"]),
         "metodo_georref": res_sfm["metodo_alineado"] if res_sfm else None,
         "crs": geo_info["crs"] if geo_info else None,
@@ -660,11 +665,11 @@ def main() -> int:
         "rmse_camaras": rmse_info,
         "bbox_utm": las_info["bbox_utm"] if las_info else None,
         "dimensiones_m": las_info["dimensiones_m"] if las_info else None,
-        "carpeta_entrada": to_ascii_clean(str(input_dir)),
-        "archivo_ply": to_ascii_clean(str(res_sfm["ply_path"])) if res_sfm else None,
-        "archivo_las": to_ascii_clean(str(las_path)) if las_path else None,
+        "carpeta_entrada": str(input_dir),
+        "archivo_ply": str(res_sfm["ply_path"]) if res_sfm else None,
+        "archivo_las": str(las_path) if las_path else None,
         "archivo_residuos_csv": (
-            to_ascii_clean(str(residuos_csv_path)) if rmse_info else None
+            str(residuos_csv_path) if rmse_info else None
         ),
         "motivo_fallback": motivo_fallback,
     }

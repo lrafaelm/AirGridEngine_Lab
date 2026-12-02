@@ -597,7 +597,7 @@ def main() -> int:
         "estado": "ok",
         "crs": crs,
         "epsg": epsg,
-        "origen_mvs": to_ascii_clean(str(mvs_dir)),
+        "origen_mvs": str(mvs_dir),
         "tiempo_seg": tiempo_seg,
         "tiempos_etapas_seg": tiempos,
         "dsm": {
