@@ -21,7 +21,7 @@ SALIDAS_DIR = ROOT_DIR / "salidas"
 PERFILES: dict[str, dict[str, Any]] = {
     "rapido": {
         "mvs_max_image_size": 1600,
-        "mvs_geom_consistency": 1,
+        "mvs_geom_consistency": 0,
         "mvs_min_num_pixels": 3,
         "dsm_gsd_cm": 15.0,
         "ortho_gsd_cm": 15.0,

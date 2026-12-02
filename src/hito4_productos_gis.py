@@ -345,14 +345,19 @@ def generar_ortomosaico_true_ortho(
         if foto_bgr is None:
             continue
 
-        # Muestreo bilineal rapido en OpenCV
-        sampled = cv2.remap(
-            foto_bgr,
-            u_f.reshape(-1, 1),
-            v_f.reshape(-1, 1),
-            interpolation=cv2.INTER_LINEAR,
-            borderMode=cv2.BORDER_CONSTANT,
-        ).reshape(-1, 3)
+        # Muestreo bilineal rapido en OpenCV por bloques (< SHRT_MAX=32767)
+        n_samp = len(u_f)
+        sampled = np.empty((n_samp, 3), dtype=np.uint8)
+        bloque = 16384
+        for i0 in range(0, n_samp, bloque):
+            i1 = min(n_samp, i0 + bloque)
+            sampled[i0:i1] = cv2.remap(
+                foto_bgr,
+                u_f[i0:i1].reshape(-1, 1),
+                v_f[i0:i1].reshape(-1, 1),
+                interpolation=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT,
+            ).reshape(-1, 3)
 
         ortho_bgr[r0 + rr, c0 + cc] = sampled
         ortho_alpha[r0 + rr, c0 + cc] = 255
