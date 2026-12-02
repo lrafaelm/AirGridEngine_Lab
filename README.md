@@ -111,6 +111,9 @@ Formatos soportados: `id,x,y,z` (UTM) o `id,lat,lon,alt` (WGS84):
 | **Hito 3** | Nube densa MVS (`2000 px`, `geom_consistency=1`) | `colmap_mvs_cuda` (`gpu_cuda`) | **6,414,141 pts**, `165.74 pts/m2`, `3.87 ha`, `159 MB LAS` | 1116.33 s | 4,507 MB |
 | **Hito 4** | DSM + MDT + True Orthomosaic GeoTIFF (`10 cm/px`) | `airgrid_gis_nativo` (`rasterio` + `cv2` + overviews) | `2269x3040 px`, `EPSG:32719`, **100% cobertura** | **12.36 s** | CPU/RAM |
 | **E2E Rapido** | Pipeline completo `brighton_beach` (18 fotos) | `airgrid_engine.py --perfil rapido` | `18/18`, `EPSG:32615`, `712k pts` (`182.6 pts/m2`), DSM/MDT/Ortho `100%` | **127.2 s** | 8,240 MB |
+| **E2E Estandar v1** | Pipeline completo muestra real (40 fotos, `EPSG:32719`) | `airgrid_engine.py --perfil estandar` | `40/40`, **`RMSE Z=0.38 m`**, **`7.93M pts`** (`174 pts/m2`), MVS 2.3x mas rapido | **643.1 s** | 9,913 MB |
+| **Escalado 162** | Vuelo real completo (162 fotos, 4864x3648) | `airgrid_engine.py --perfil rapido --hasta sfm` | **`162/162` (100%)**, `176,132 pts`, `408x408 m`, `RMSE Z=0.60 m` | **310.6 s** | 8,893 MB |
+| **Validacion vs ODM** | Contraste pixel a pixel DSM/MDT (4.47M px) + focal fija XMP | `OPENCV` + `ba_refine_focal_length=0` | `std_z = 0.677 m` frente a ODM, sesgo vertical reducido en `16.6 m` | 45.0 s | 8,900 MB |
 
 ## Estado de Desarrollo
 - [x] **Hito 1:** Entorno aislado nativo Windows + verificacion CUDA + SfM disperso basico.

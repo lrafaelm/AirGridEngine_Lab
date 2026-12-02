@@ -2,29 +2,28 @@
 
 Archivo de control persistente para retomar el trabajo o integrar el motor en la app de AirGrid.
 
-## Estado Actual: MOTOR LISTO PARA INTEGRAR EN LA APP DE AIRGRID (v1.0)
+## Estado Actual: BATERIA DE PRUEBAS SUPERADA - LISTO PARA INTEGRAR EN AIRGRID (v1.1)
 
-Todos los hitos del motor fotogrametrico nativo (sin Docker ni ODM), incluidas las mejoras de precision en Z, aceleracion SfM/MVS y contrato de progreso para UI, estan completos, validados y subidos a GitHub:
+Todos los hitos del motor fotogrametrico nativo (sin Docker ni ODM) y la bateria completa de pruebas pre-integracion han sido validados y subidos a GitHub:
 
-- [x] **Hito 1 y 1B:** Entorno aislado `.venv`, `COLMAP 4.2.1 CUDA` nativo, diagnostico GPU y seleccion segura en solo lectura + manifiesto EXIF/XMP.
-- [x] **Hito 2 (Mejorado):** Modelo `OPENCV` (con calibracion XMP automatica) + `pose_prior_mapper` con priors UTM cartesianos (`RMSE Z` reducido de `3.84 m` a **`0.278 m`** en 40 fotos reales) y opcion `global_mapper` (GLOMAP GPU, -39% tiempo).
-- [x] **Hito 3 (Acelerado):** Nube densa MVS nativa en GPU CUDA (`window_step`, `num_iterations`, `num_src_images` por perfil) + exportador vectorizado `LAS 1.4` con CRS embebido.
-- [x] **Hito 4 (Optimizado GIS):** `dsm_utm.tif`, `mdt_utm.tif` y `ortomosaico_utm.tif` con compresion LZW, teselado y piramides internas (`overviews [2, 4, 8, 16]`) + previews PNG.
-- [x] **Hito 5 (Contrato App AirGrid):** Orquestador maestro reanudable `src/airgrid_engine.py` con `AIRGRID_PROGRESS|<pct>|<etapa>|<mensaje>`, `progreso.json` y `checkpoint.json` atomicos, soporte GCPs CSV, lanzador `ejecutar_airgrid.bat` y `tests_humo.py` (`20/20 PASS`).
-- [x] **Prueba End-to-End completa validada:** `airgrid_engine.py --entrada datasets\01_rapido_20fotos --perfil rapido` completado de principio a fin en **`127.2 s`** (`18/18`, `EPSG:32615`, `712,242 pts`, `182.58 pts/m2`, DSM/MDT/Ortofoto con piramides `[2, 4, 8, 16]` y `--reanudar` verificado).
+### Bateria de Pruebas Pre-Integracion (Superada)
+1. **Prueba 1 (Errores y recuperacion):** Carpeta vacia/invalida -> `rc=1`, `checkpoint.json` marca `sfm_geo=failed`, `progreso.json` marca `estado_global="interrumpido"`, `--reanudar` verificado sin reprocesar etapas ya completas.
+2. **Prueba 2 (40 fotos reales en perfil `estandar` v1.0):**
+   - `40/40` (`100%`), `RMSE Z = 0.3756 m` (vs `3.84 m` inicial), `RMSE 3D = 0.568 m`.
+   - MVS GPU acelerado: **`461.0 s`** (2.34x mas rapido que los `1079 s` iniciales), generando **`7,935,201` puntos** (`174.01 pts/m2`, `4.56 ha`, `196.76 MB LAS`).
+   - GIS (`dsm_utm.tif`, `mdt_utm.tif`, `ortomosaico_utm.tif` con piramides `[2, 4, 8, 16]`): **`16.59 s`**, `100%` cobertura.
+   - Tiempo total end-to-end: **`10 min 43 s`** (`643.1 s`).
+3. **Prueba 3 (Escalado vuelo real completo - 162 fotos `4864x3648`):**
+   - **`162/162` (`100%`)** alineadas con `OPENCV + spatial + global_mapper`, `176,132` pts dispersos, `408 m x 408 m`, `RMSE XY = 0.48 m`, `RMSE Z = 0.60 m`, `VRAM max = 8.9 GB` en **`5 min 10 s`**.
+4. **Prueba 4 (Comparativa cuantitativa contra ODM en solo lectura + Fix de focal XMP):**
+   - Detectado sesgo de escala vertical (`-21.2 m`) cuando `ba_refine_focal_length=1` dejaba derivar la focal en vuelos 100% nadir.
+   - Corregido en `src/hito2_sfm_geo.py` (`--refinar-focal auto` fija la focal cuando existe `CalibratedFocalLength` en XMP): eliminados **`16.6 m`** de sesgo y **`std_z = 0.677 m`** frente al DSM de referencia de ODM.
+5. **Suite automatizada `src/tests_humo.py`:** `20/20` archivos `PASS` (sintaxis, ASCII puro, UTM, LAS 1.4, DSM/MDT/GCP, checkpoint).
 
-## Ultimas Salidas Locales Validadas
-- **Muestra real 40 fotos (DJI FC6310R, `EPSG:32719`):**
-  - `salidas/hito3_mvs_20261202_113249/nube_densa_utm.las` (6.41M pts, `165.74 pts/m2`)
-  - `salidas/hito4_gis_20261202_115202/dsm_utm.tif`, `mdt_utm.tif`, `ortomosaico_utm.tif`
-- **Pipeline End-to-End completo (`brighton_beach`, `EPSG:32615`):**
-  - `salidas/test_e2e_brighton/metricas_airgrid_completo.json`
-  - `salidas/test_e2e_brighton/02_mvs/nube_densa_utm.las`
-  - `salidas/test_e2e_brighton/03_gis/ortomosaico_utm.tif`
-
-## Siguiente Paso: Integracion en la App de AirGrid
-Invocar desde AirGrid como subproceso nativo:
+## Contrato de Integracion en la App de AirGrid
 ```bat
 C:\AirGridEngine_Lab\.venv\Scripts\python.exe C:\AirGridEngine_Lab\src\airgrid_engine.py --entrada "<CARPETA_FOTOS>" --perfil estandar --trabajo "<ID_PROYECTO>"
 ```
-Leyendo `AIRGRID_PROGRESS|<pct>|<etapa>|<mensaje>` en stdout (o `progreso.json`) y al terminar `metricas_airgrid_completo.json`.
+- **Progreso en vivo:** leer `AIRGRID_PROGRESS|<pct>|<etapa>|<mensaje>` en stdout o `salidas\<ID_PROYECTO>\progreso.json`.
+- **Reanudacion tras corte de energia:** `--reanudar "salidas\<ID_PROYECTO>"`.
+- **Entregables consolidados:** `salidas\<ID_PROYECTO>\metricas_airgrid_completo.json`.

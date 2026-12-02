@@ -75,6 +75,7 @@ def ejecutar_pipeline_colmap(
     prior_std_xy: float,
     prior_std_z: float,
     max_error_alineado: float,
+    refinar_focal: bool,
 ) -> dict[str, Any]:
     """Ejecuta el pipeline COLMAP completo (SfM + georreferenciacion UTM + export PLY)."""
     db_path = output_dir / "database.db"
@@ -184,6 +185,8 @@ def ejecutar_pipeline_colmap(
             str(prior_std_z),
             "--use_robust_loss_on_prior_position",
             "0",
+            "--Mapper.ba_refine_focal_length",
+            "1" if refinar_focal else "0",
         ]
         ejecutar_comando_colmap(cmd_mapper, log_path, "pose_prior_mapper")
         modelo_ya_georref = True
@@ -201,6 +204,8 @@ def ejecutar_pipeline_colmap(
             gpu_flag,
             "--GlobalMapper.ba_ceres_use_gpu",
             gpu_flag,
+            "--GlobalMapper.ba_refine_focal_length",
+            "1" if refinar_focal else "0",
         ]
         if usar_gpu:
             cmd_mapper += [
@@ -220,6 +225,8 @@ def ejecutar_pipeline_colmap(
             str(input_dir),
             "--output_path",
             str(sparse_dir),
+            "--Mapper.ba_refine_focal_length",
+            "1" if refinar_focal else "0",
         ]
         ejecutar_comando_colmap(cmd_mapper, log_path, "mapper")
 
@@ -367,6 +374,12 @@ def parse_args() -> argparse.Namespace:
         help="Compartir intrinsecos de camara (defecto: auto segun consistencia_camara).",
     )
     parser.add_argument(
+        "--refinar-focal",
+        choices=["auto", "on", "off"],
+        default="auto",
+        help="Refinar focal en BA (defecto: auto -> off si hay CalibratedFocalLength en XMP).",
+    )
+    parser.add_argument(
         "--prior-std-xy",
         type=float,
         default=0.15,
@@ -436,6 +449,13 @@ def main() -> int:
         camera_params_csv = (
             f"{xmp_cam['fx']},{xmp_cam['fy']},{xmp_cam['cx']},{xmp_cam['cy']},0,0,0,0"
         )
+
+    if args.refinar_focal == "on":
+        refinar_focal = True
+    elif args.refinar_focal == "off":
+        refinar_focal = False
+    else:
+        refinar_focal = camera_params_csv is None
 
     poses_gps = extraer_gps_carpeta(input_dir)
     tiene_gps_suficiente = len(poses_gps) >= 3
@@ -536,6 +556,7 @@ def main() -> int:
                 prior_std_xy=args.prior_std_xy,
                 prior_std_z=args.prior_std_z,
                 max_error_alineado=args.max_error_alineado,
+                refinar_focal=refinar_focal,
             )
             estado = "ok"
         except Exception as exc:  # noqa: BLE001
@@ -567,6 +588,7 @@ def main() -> int:
                 prior_std_xy=args.prior_std_xy,
                 prior_std_z=args.prior_std_z,
                 max_error_alineado=args.max_error_alineado,
+                refinar_focal=refinar_focal,
             )
             estado = "ok"
         except Exception as exc:  # noqa: BLE001
@@ -613,6 +635,7 @@ def main() -> int:
         "motor": motor,
         "modo_ejecucion": modo_ejecucion,
         "camera_model": args.camera_model,
+        "ba_refine_focal_length": refinar_focal,
         "matcher": matcher_mode,
         "mapper": mapper_mode,
         "single_camera": usar_single_camera,
