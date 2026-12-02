@@ -15,6 +15,7 @@ import laspy
 import numpy as np
 import rasterio
 from rasterio.crs import CRS as RasterioCRS
+from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from scipy import ndimage
 
@@ -192,6 +193,9 @@ def escribir_geotiff_float32(
         tiled=True,
     ) as dst:
         dst.write(matriz, 1)
+        if min(matriz.shape[0], matriz.shape[1]) >= 256:
+            dst.build_overviews([2, 4, 8, 16], Resampling.average)
+            dst.update_tags(ns="rio_overview", resampling="average")
 
 
 def escribir_preview_elevacion(ruta_png: Path, matriz: np.ndarray, max_lado: int = 1600) -> None:
@@ -384,6 +388,9 @@ def generar_ortomosaico_true_ortho(
         dst.write(ortho_rgb[:, :, 1], 2)
         dst.write(ortho_rgb[:, :, 2], 3)
         dst.write(ortho_alpha, 4)
+        if min(ortho_h, ortho_w) >= 256:
+            dst.build_overviews([2, 4, 8, 16], Resampling.average)
+            dst.update_tags(ns="rio_overview", resampling="average")
 
     # Preview PNG reducido para visualizacion inmediata
     escala = min(1.0, 2000.0 / float(max(ortho_h, ortho_w)))

@@ -20,25 +20,40 @@ SALIDAS_DIR = ROOT_DIR / "salidas"
 
 PERFILES: dict[str, dict[str, Any]] = {
     "rapido": {
+        "camera_model": "OPENCV",
+        "mapper": "global",
         "mvs_max_image_size": 1600,
         "mvs_geom_consistency": 0,
         "mvs_min_num_pixels": 3,
+        "mvs_window_step": 2,
+        "mvs_num_iterations": 3,
+        "mvs_num_src_images": 8,
         "dsm_gsd_cm": 15.0,
         "ortho_gsd_cm": 15.0,
         "radio_mdt_m": 3.0,
     },
     "estandar": {
+        "camera_model": "OPENCV",
+        "mapper": "pose_prior",
         "mvs_max_image_size": 2000,
         "mvs_geom_consistency": 1,
         "mvs_min_num_pixels": 3,
+        "mvs_window_step": 2,
+        "mvs_num_iterations": 4,
+        "mvs_num_src_images": 10,
         "dsm_gsd_cm": 10.0,
         "ortho_gsd_cm": 10.0,
         "radio_mdt_m": 3.0,
     },
     "alta": {
+        "camera_model": "OPENCV",
+        "mapper": "pose_prior",
         "mvs_max_image_size": 3200,
         "mvs_geom_consistency": 1,
         "mvs_min_num_pixels": 4,
+        "mvs_window_step": 1,
+        "mvs_num_iterations": 5,
+        "mvs_num_src_images": 16,
         "dsm_gsd_cm": 5.0,
         "ortho_gsd_cm": 5.0,
         "radio_mdt_m": 3.0,
@@ -57,12 +72,35 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def emitir_progreso(
+    run_dir: Path,
+    pct: int,
+    etapa: str,
+    mensaje: str,
+    estado_global: str = "en_progreso",
+) -> None:
+    """Emite linea parseable para UI AirGrid y persiste progreso.json de forma atomica."""
+    pct_clamped = max(0, min(100, int(pct)))
+    msg_ascii = to_ascii_clean(mensaje)
+    print(f"AIRGRID_PROGRESS|{pct_clamped}|{etapa}|{msg_ascii}", flush=True)
+    guardar_json_atomico(
+        run_dir / "progreso.json",
+        {
+            "pct": pct_clamped,
+            "etapa": etapa,
+            "mensaje": msg_ascii,
+            "estado_global": estado_global,
+            "timestamp_utc": utc_now_iso(),
+        },
+    )
+
+
 def ejecutar_subproceso(cmd: list[str], titulo: str) -> float:
     """Ejecuta un modulo Python del pipeline transmitiendo salida en vivo."""
-    print("------------------------------------------------------------")
-    print(f"[ETAPA] {titulo}")
-    print("[CMD]   " + " ".join(cmd))
-    print("------------------------------------------------------------")
+    print("------------------------------------------------------------", flush=True)
+    print(f"[ETAPA] {titulo}", flush=True)
+    print("[CMD]   " + " ".join(cmd), flush=True)
+    print("------------------------------------------------------------", flush=True)
     t0 = time.perf_counter()
     proc = subprocess.run(cmd, check=False)
     dur = round(time.perf_counter() - t0, 2)
@@ -238,6 +276,9 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+
     args = parse_args()
     py = sys.executable
 
@@ -256,7 +297,11 @@ def main() -> int:
         print(f"[INFO] Reanudando trabajo desde checkpoint: {run_dir}")
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        nombre = to_ascii_clean(args.trabajo).replace(" ", "_") if args.trabajo else f"airgrid_run_{timestamp}"
+        nombre = (
+            to_ascii_clean(args.trabajo).replace(" ", "_")
+            if args.trabajo
+            else f"airgrid_run_{timestamp}"
+        )
         run_dir = SALIDAS_DIR / nombre
         ckpt = cargar_o_crear_checkpoint(
             run_dir=run_dir,
@@ -283,9 +328,12 @@ def main() -> int:
     print(f"Perfil:      {ckpt['perfil']} ({params})")
     print(f"Hasta etapa: {args.hasta}")
 
+    emitir_progreso(run_dir, 2, "inicio", "Inicializando AirGrid Engine")
+
     try:
         # Etapa 0: Diagnostico
         if ckpt["etapas"]["diagnostico"]["estado"] != "done":
+            emitir_progreso(run_dir, 5, "diagnostico", "Verificando GPU NVIDIA y motores CUDA")
             actualizar_etapa(run_dir, ckpt, "diagnostico", "in_progress")
             dur = ejecutar_subproceso([py, str(SRC_DIR / "verificar_entorno.py")], "diagnostico")
             actualizar_etapa(
@@ -299,10 +347,14 @@ def main() -> int:
             )
         else:
             print("[SKIP] Etapa 'diagnostico' ya completada en checkpoint.")
+        emitir_progreso(run_dir, 10, "diagnostico", "Diagnostico completado")
 
         # Etapa 1: SfM + Georreferenciacion UTM
         if limite_idx >= 1:
             if ckpt["etapas"]["sfm_geo"]["estado"] != "done":
+                emitir_progreso(
+                    run_dir, 15, "sfm_geo", "Ejecutando alineado SfM y georreferenciacion UTM"
+                )
                 actualizar_etapa(run_dir, ckpt, "sfm_geo", "in_progress", carpeta=sfm_dir)
                 cmd_sfm = [
                     py,
@@ -311,6 +363,10 @@ def main() -> int:
                     ckpt["carpeta_entrada"],
                     "--salida",
                     str(sfm_dir),
+                    "--camera-model",
+                    str(params.get("camera_model", "OPENCV")),
+                    "--mapper",
+                    str(params.get("mapper", "auto")),
                 ]
                 if ckpt.get("epsg"):
                     cmd_sfm += ["--epsg", str(ckpt["epsg"])]
@@ -328,10 +384,12 @@ def main() -> int:
                 )
             else:
                 print("[SKIP] Etapa 'sfm_geo' ya completada en checkpoint.")
+            emitir_progreso(run_dir, 40, "sfm_geo", "Alineado SfM georreferenciado completado")
 
         # Etapa 2: MVS Nube Densa
         if limite_idx >= 2:
             if ckpt["etapas"]["mvs_densa"]["estado"] != "done":
+                emitir_progreso(run_dir, 45, "mvs_densa", "Reconstruyendo nube densa MVS en GPU CUDA")
                 actualizar_etapa(run_dir, ckpt, "mvs_densa", "in_progress", carpeta=mvs_dir)
                 cmd_mvs = [
                     py,
@@ -346,6 +404,12 @@ def main() -> int:
                     str(params["mvs_geom_consistency"]),
                     "--min-num-pixels",
                     str(params["mvs_min_num_pixels"]),
+                    "--window-step",
+                    str(params.get("mvs_window_step", 2)),
+                    "--num-iterations",
+                    str(params.get("mvs_num_iterations", 4)),
+                    "--num-src-images",
+                    str(params.get("mvs_num_src_images", 10)),
                 ]
                 if ckpt.get("limpiar_intermedios"):
                     cmd_mvs += ["--limpiar-intermedios"]
@@ -361,10 +425,14 @@ def main() -> int:
                 )
             else:
                 print("[SKIP] Etapa 'mvs_densa' ya completada en checkpoint.")
+            emitir_progreso(run_dir, 85, "mvs_densa", "Nube densa LAS 1.4 completada")
 
         # Etapa 3: Productos GIS (DSM, MDT, Ortomosaico)
         if limite_idx >= 3:
             if ckpt["etapas"]["productos_gis"]["estado"] != "done":
+                emitir_progreso(
+                    run_dir, 88, "productos_gis", "Generando DSM, MDT y Ortomosaico GeoTIFF"
+                )
                 actualizar_etapa(run_dir, ckpt, "productos_gis", "in_progress", carpeta=gis_dir)
                 cmd_gis = [
                     py,
@@ -398,6 +466,7 @@ def main() -> int:
         ckpt["estado_global"] = "ok"
         guardar_json_atomico(run_dir / "checkpoint.json", ckpt)
         reporte_path = consolidar_reporte(run_dir, ckpt)
+        emitir_progreso(run_dir, 100, "completado", "AirGrid Engine finalizado con exito", estado_global="ok")
         print("============================================================")
         print("  [OK] AIRGRID ENGINE COMPLETADO")
         print(f"  Reporte consolidado: {reporte_path}")
@@ -412,6 +481,7 @@ def main() -> int:
                 ckpt["etapas"][nombre]["estado"] = "failed"
                 ckpt["etapas"][nombre]["error"] = err_txt
         guardar_json_atomico(run_dir / "checkpoint.json", ckpt)
+        emitir_progreso(run_dir, 0, "error", err_txt, estado_global="interrumpido")
         print(f"[ERROR] Ejecucion detenida: {err_txt}")
         print(f"[INFO] Para reanudar ejecute: .venv\\Scripts\\python.exe src\\airgrid_engine.py --reanudar \"{run_dir}\"")
         return 1

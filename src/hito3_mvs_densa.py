@@ -80,6 +80,24 @@ def parse_args() -> argparse.Namespace:
         help="Radio de ventana PatchMatchStereo (defecto: 5).",
     )
     parser.add_argument(
+        "--window-step",
+        type=int,
+        default=2,
+        help="Paso de ventana PatchMatchStereo (2=rapido x3, 1=maximo detalle; defecto: 2).",
+    )
+    parser.add_argument(
+        "--num-iterations",
+        type=int,
+        default=4,
+        help="Iteraciones PatchMatchStereo (defecto: 4).",
+    )
+    parser.add_argument(
+        "--num-src-images",
+        type=int,
+        default=10,
+        help="Numero maximo de vistas fuente por imagen en MVS (defecto: 10).",
+    )
+    parser.add_argument(
         "--cache-size",
         type=int,
         default=16,
@@ -190,6 +208,8 @@ def main() -> int:
             "COLMAP",
             "--max_image_size",
             str(args.max_image_size),
+            "--num_patch_match_src_images",
+            str(args.num_src_images),
         ]
         ejecutar_comando_colmap(cmd_undist, log_path, "image_undistorter")
         tiempos["image_undistorter_seg"] = round(time.perf_counter() - t0, 2)
@@ -211,6 +231,10 @@ def main() -> int:
             str(args.geom_consistency),
             "--PatchMatchStereo.window_radius",
             str(args.window_radius),
+            "--PatchMatchStereo.window_step",
+            str(args.window_step),
+            "--PatchMatchStereo.num_iterations",
+            str(args.num_iterations),
             "--PatchMatchStereo.cache_size",
             str(args.cache_size),
         ]
@@ -294,6 +318,9 @@ def main() -> int:
             "geom_consistency": bool(args.geom_consistency),
             "min_num_pixels": args.min_num_pixels,
             "window_radius": args.window_radius,
+            "window_step": args.window_step,
+            "num_iterations": args.num_iterations,
+            "num_src_images": args.num_src_images,
             "cache_size_gb": args.cache_size,
         },
         "puntos_densos": las_stats["puntos_densos"] if las_stats else 0,

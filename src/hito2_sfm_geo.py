@@ -1,11 +1,10 @@
-"""Hito 2 de AirGrid Engine Lab: SfM optimizado (spatial_matcher + single_camera) y georreferenciacion UTM."""
+"""Hito 2 de AirGrid Engine Lab: SfM optimizado (OPENCV + pose_prior/global_mapper) y georreferenciacion UTM."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import shutil
-import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +15,9 @@ from georef_utils import (
     evaluar_rmse_camaras,
     exportar_nube_las,
     extraer_gps_carpeta,
+    extraer_parametros_camara_xmp,
+    guardar_json_atomico,
+    inyectar_priors_cartesianos_db,
     proyectar_poses_utm,
     to_ascii_clean,
 )
@@ -46,7 +48,14 @@ def detectar_consistencia_camara(carpeta: Path) -> bool:
             return bool(data.get("consistencia_camara", False))
         except Exception:  # noqa: BLE001
             return False
-    return False
+    return True
+
+
+def copiar_modelo_dir(src_dir: Path, dst_dir: Path) -> None:
+    """Copia un modelo binario COLMAP completo hacia sparse_geo/."""
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    shutil.copytree(src_dir, dst_dir)
 
 
 def ejecutar_pipeline_colmap(
@@ -55,13 +64,19 @@ def ejecutar_pipeline_colmap(
     output_dir: Path,
     usar_gpu: bool,
     single_camera: bool,
+    camera_model: str,
+    camera_params_csv: str | None,
     matcher_mode: str,
+    mapper_mode: str,
     spatial_vecinos: int,
     spatial_dist_m: float,
+    poses_proyectadas: list[dict[str, Any]] | None,
     ref_txt_path: Path | None,
+    prior_std_xy: float,
+    prior_std_z: float,
     max_error_alineado: float,
 ) -> dict[str, Any]:
-    """Ejecuta el pipeline COLMAP completo (SfM + model_aligner + export PLY)."""
+    """Ejecuta el pipeline COLMAP completo (SfM + georreferenciacion UTM + export PLY)."""
     db_path = output_dir / "database.db"
     sparse_dir = output_dir / "sparse"
     sparse_geo_dir = output_dir / "sparse_geo"
@@ -88,9 +103,13 @@ def ejecutar_pipeline_colmap(
         str(input_dir),
         "--ImageReader.single_camera",
         "1" if single_camera else "0",
+        "--ImageReader.camera_model",
+        camera_model,
         "--FeatureExtraction.use_gpu",
         gpu_flag,
     ]
+    if camera_params_csv:
+        cmd_extract += ["--ImageReader.camera_params", camera_params_csv]
     if usar_gpu:
         cmd_extract += ["--FeatureExtraction.gpu_index", "0"]
     ejecutar_comando_colmap(cmd_extract, log_path, "feature_extractor")
@@ -131,29 +150,95 @@ def ejecutar_pipeline_colmap(
         ejecutar_comando_colmap(cmd_match, log_path, "exhaustive_matcher")
         tiempos["matcher_seg"] = round(time.perf_counter() - t0, 2)
 
-    # 3. mapper
+    # 3. mapper (pose_prior | global | incremental)
     t0 = time.perf_counter()
-    cmd_mapper = [
-        str(colmap_exe),
-        "mapper",
-        "--database_path",
-        str(db_path),
-        "--image_path",
-        str(input_dir),
-        "--output_path",
-        str(sparse_dir),
-    ]
-    ejecutar_comando_colmap(cmd_mapper, log_path, "mapper")
+    modelo_ya_georref = False
+
+    if mapper_mode == "pose_prior" and poses_proyectadas:
+        n_priors = inyectar_priors_cartesianos_db(
+            db_path=db_path,
+            poses_proyectadas=poses_proyectadas,
+            std_xy_m=prior_std_xy,
+            std_z_m=prior_std_z,
+        )
+        print(
+            f"[INFO] Priors UTM cartesianos inyectados en database.db: {n_priors} "
+            f"(std_xy={prior_std_xy} m, std_z={prior_std_z} m)"
+        )
+        cmd_mapper = [
+            str(colmap_exe),
+            "pose_prior_mapper",
+            "--database_path",
+            str(db_path),
+            "--image_path",
+            str(input_dir),
+            "--output_path",
+            str(sparse_dir),
+            "--overwrite_priors_covariance",
+            "1",
+            "--prior_position_std_x",
+            str(prior_std_xy),
+            "--prior_position_std_y",
+            str(prior_std_xy),
+            "--prior_position_std_z",
+            str(prior_std_z),
+            "--use_robust_loss_on_prior_position",
+            "0",
+        ]
+        ejecutar_comando_colmap(cmd_mapper, log_path, "pose_prior_mapper")
+        modelo_ya_georref = True
+    elif mapper_mode == "global":
+        cmd_mapper = [
+            str(colmap_exe),
+            "global_mapper",
+            "--database_path",
+            str(db_path),
+            "--image_path",
+            str(input_dir),
+            "--output_path",
+            str(sparse_dir),
+            "--GlobalMapper.gp_use_gpu",
+            gpu_flag,
+            "--GlobalMapper.ba_ceres_use_gpu",
+            gpu_flag,
+        ]
+        if usar_gpu:
+            cmd_mapper += [
+                "--GlobalMapper.gp_gpu_index",
+                "0",
+                "--GlobalMapper.ba_gpu_index",
+                "0",
+            ]
+        ejecutar_comando_colmap(cmd_mapper, log_path, "global_mapper")
+    else:
+        cmd_mapper = [
+            str(colmap_exe),
+            "mapper",
+            "--database_path",
+            str(db_path),
+            "--image_path",
+            str(input_dir),
+            "--output_path",
+            str(sparse_dir),
+        ]
+        ejecutar_comando_colmap(cmd_mapper, log_path, "mapper")
+
     tiempos["mapper_seg"] = round(time.perf_counter() - t0, 2)
 
     mejor_dir, fotos_alineadas, puntos_3d = seleccionar_mejor_modelo(sparse_dir)
 
-    # 4. model_aligner (georreferenciacion metrica UTM local)
+    # 4. Georreferenciacion final en sparse_geo/
     modelo_final_dir = mejor_dir
     georref_ok = False
     metodo_alineado = "sin_gps"
 
-    if ref_txt_path is not None and ref_txt_path.is_file():
+    if modelo_ya_georref:
+        copiar_modelo_dir(mejor_dir, sparse_geo_dir)
+        modelo_final_dir = sparse_geo_dir
+        georref_ok = True
+        metodo_alineado = f"pose_prior_ba_utm_std_{prior_std_xy}m_{prior_std_z}m"
+        tiempos["model_aligner_seg"] = 0.0
+    elif ref_txt_path is not None and ref_txt_path.is_file():
         t0 = time.perf_counter()
         cmd_align = [
             str(colmap_exe),
@@ -236,7 +321,7 @@ def ejecutar_pipeline_colmap(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Hito 2 AirGrid Engine: SfM optimizado (spatial_matcher + single_camera) "
+            "Hito 2 AirGrid Engine: SfM optimizado (OPENCV + pose_prior/global_mapper) "
             "y georreferenciacion UTM metrica con reporte RMSE y exportacion LAS 1.4."
         )
     )
@@ -244,6 +329,18 @@ def parse_args() -> argparse.Namespace:
         "--entrada",
         default=str(DEFAULT_INPUT_DIR),
         help="Carpeta de fotos de entrada (defecto: datasets/03_patron_referencia).",
+    )
+    parser.add_argument(
+        "--camera-model",
+        choices=["OPENCV", "SIMPLE_RADIAL", "RADIAL"],
+        default="OPENCV",
+        help="Modelo de camara COLMAP (defecto: OPENCV para eliminar efecto domo).",
+    )
+    parser.add_argument(
+        "--mapper",
+        choices=["auto", "pose_prior", "global", "incremental"],
+        default="auto",
+        help="Motor SfM (defecto: auto -> pose_prior si hay GPS para maxima precision Z).",
     )
     parser.add_argument(
         "--matcher",
@@ -268,6 +365,18 @@ def parse_args() -> argparse.Namespace:
         choices=["auto", "on", "off"],
         default="auto",
         help="Compartir intrinsecos de camara (defecto: auto segun consistencia_camara).",
+    )
+    parser.add_argument(
+        "--prior-std-xy",
+        type=float,
+        default=0.15,
+        help="Desviacion estandar XY (m) para priors en pose_prior_mapper (defecto: 0.15).",
+    )
+    parser.add_argument(
+        "--prior-std-z",
+        type=float,
+        default=0.15,
+        help="Desviacion estandar Z (m) para priors en pose_prior_mapper (defecto: 0.15).",
     )
     parser.add_argument(
         "--epsg",
@@ -320,6 +429,14 @@ def main() -> int:
     else:
         usar_single_camera = consistente
 
+    # Inicializar OPENCV desde calibracion XMP de fabrica si existe y single_camera esta activo
+    xmp_cam = extraer_parametros_camara_xmp(input_dir)
+    camera_params_csv: str | None = None
+    if usar_single_camera and args.camera_model == "OPENCV" and xmp_cam is not None:
+        camera_params_csv = (
+            f"{xmp_cam['fx']},{xmp_cam['fy']},{xmp_cam['cx']},{xmp_cam['cy']},0,0,0,0"
+        )
+
     poses_gps = extraer_gps_carpeta(input_dir)
     tiene_gps_suficiente = len(poses_gps) >= 3
 
@@ -333,6 +450,14 @@ def main() -> int:
                 "Cambiando a exhaustive_matcher."
             )
             matcher_mode = "exhaustive"
+
+    if args.mapper == "auto":
+        mapper_mode = "pose_prior" if tiene_gps_suficiente else "global"
+    else:
+        mapper_mode = args.mapper
+        if mapper_mode == "pose_prior" and not tiene_gps_suficiente:
+            print("[AVISO] pose_prior requiere >=3 fotos con GPS. Cambiando a global_mapper.")
+            mapper_mode = "global"
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = (
@@ -352,19 +477,15 @@ def main() -> int:
         ref_txt_path = escribir_ref_images_colmap(
             geo_info["poses"], output_dir / "ref_images_utm_local.txt"
         )
-        with offset_json_path.open("w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "crs": geo_info["crs"],
-                    "epsg": geo_info["epsg"],
-                    "crs_nombre": geo_info["crs_nombre"],
-                    "offset_utm": geo_info["offset_utm"],
-                },
-                fh,
-                indent=2,
-                ensure_ascii=True,
-            )
-            fh.write("\n")
+        guardar_json_atomico(
+            offset_json_path,
+            {
+                "crs": geo_info["crs"],
+                "epsg": geo_info["epsg"],
+                "crs_nombre": geo_info["crs_nombre"],
+                "offset_utm": geo_info["offset_utm"],
+            },
+        )
 
     gpu_disponible = consultar_vram_usada_mb() is not None
 
@@ -373,8 +494,8 @@ def main() -> int:
     print("============================================================")
     print(f"Entrada:          {input_dir} ({fotos_totales} fotos)")
     print(f"Salida:           {output_dir}")
-    print(f"Single camera:    {usar_single_camera}")
-    print(f"Matcher:          {matcher_mode}")
+    print(f"Modelo camara:    {args.camera_model} (single_camera={usar_single_camera})")
+    print(f"Matcher / Mapper: {matcher_mode} / {mapper_mode}")
     print(f"Fotos con GPS:    {len(poses_gps)} / {fotos_totales}")
     if geo_info:
         print(f"CRS destino:      {geo_info['crs']} ({geo_info['crs_nombre']})")
@@ -404,10 +525,16 @@ def main() -> int:
                 output_dir=output_dir,
                 usar_gpu=True,
                 single_camera=usar_single_camera,
+                camera_model=args.camera_model,
+                camera_params_csv=camera_params_csv,
                 matcher_mode=matcher_mode,
+                mapper_mode=mapper_mode,
                 spatial_vecinos=args.spatial_vecinos,
                 spatial_dist_m=args.spatial_dist_m,
+                poses_proyectadas=geo_info["poses"] if geo_info else None,
                 ref_txt_path=ref_txt_path,
+                prior_std_xy=args.prior_std_xy,
+                prior_std_z=args.prior_std_z,
                 max_error_alineado=args.max_error_alineado,
             )
             estado = "ok"
@@ -429,10 +556,16 @@ def main() -> int:
                 output_dir=output_dir,
                 usar_gpu=False,
                 single_camera=usar_single_camera,
+                camera_model=args.camera_model,
+                camera_params_csv=camera_params_csv,
                 matcher_mode=matcher_mode,
+                mapper_mode=mapper_mode,
                 spatial_vecinos=args.spatial_vecinos,
                 spatial_dist_m=args.spatial_dist_m,
+                poses_proyectadas=geo_info["poses"] if geo_info else None,
                 ref_txt_path=ref_txt_path,
+                prior_std_xy=args.prior_std_xy,
+                prior_std_z=args.prior_std_z,
                 max_error_alineado=args.max_error_alineado,
             )
             estado = "ok"
@@ -479,7 +612,9 @@ def main() -> int:
         "hito": "hito2_sfm_geo",
         "motor": motor,
         "modo_ejecucion": modo_ejecucion,
+        "camera_model": args.camera_model,
         "matcher": matcher_mode,
+        "mapper": mapper_mode,
         "single_camera": usar_single_camera,
         "fotos_totales": fotos_totales,
         "fotos_alineadas": fotos_alineadas,
@@ -513,16 +648,17 @@ def main() -> int:
     if error_final:
         metricas["error"] = error_final
 
-    with metricas_path.open("w", encoding="utf-8") as fh:
-        json.dump(metricas, fh, indent=2, ensure_ascii=True)
-        fh.write("\n")
+    guardar_json_atomico(metricas_path, metricas)
 
     print("============================================================")
     print("  RESUMEN METRICAS AIRGRID (HITO 2 - GEORREF UTM)")
     print("============================================================")
     print(f"Estado:          {estado}")
     print(f"Motor / Modo:    {motor} ({modo_ejecucion})")
-    print(f"Optimizacion:    matcher={matcher_mode}, single_camera={usar_single_camera}")
+    print(
+        f"Config SfM:      cam={args.camera_model}, matcher={matcher_mode}, "
+        f"mapper={mapper_mode}, single_camera={usar_single_camera}"
+    )
     print(
         f"Fotos alineadas: {fotos_alineadas} / {fotos_totales} ({porcentaje_alineadas}%)"
     )

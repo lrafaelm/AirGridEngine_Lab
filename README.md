@@ -57,9 +57,15 @@ Puedes usar el lanzador interactivo haciendo doble clic en `ejecutar_airgrid.bat
 ```
 
 Perfiles disponibles:
-- `rapido`: MVS `1600 px` (fotometrico), DSM/MDT/Ortofoto `15 cm/px`.
-- `estandar`: MVS `2000 px` (consistencia geometrica), DSM/MDT/Ortofoto `10 cm/px`.
-- `alta`: MVS `3200 px` (consistencia geometrica), DSM/MDT/Ortofoto `5 cm/px`.
+- `rapido`: `OPENCV` + `global_mapper` (GLOMAP GPU), MVS `1600 px` (`window_step=2`, `num_src=8`, fotometrico), DSM/MDT/Ortofoto `15 cm/px` con piramides.
+- `estandar`: `OPENCV` + `pose_prior_mapper` (priors UTM cartesianos, elimina efecto domo en Z), MVS `2000 px` (`window_step=2`, `num_src=10`, consistencia geometrica), DSM/MDT/Ortofoto `10 cm/px` con piramides.
+- `alta`: `OPENCV` + `pose_prior_mapper`, MVS `3200 px` (`window_step=1`, `num_src=16`, consistencia geometrica), DSM/MDT/Ortofoto `5 cm/px` con piramides.
+
+### Contrato de integracion para la App de AirGrid
+`src/airgrid_engine.py` esta preparado para invocarse como subproceso nativo desde AirGrid:
+- Emite lineas parseables en tiempo real (sin buffering): `AIRGRID_PROGRESS|<pct>|<etapa>|<mensaje>` (`0` a `100`).
+- Persiste en disco de forma atomica `progreso.json`, `checkpoint.json` (reanudable con `--reanudar`) y `metricas_airgrid_completo.json`.
+- Todos los GeoTIFF (`dsm_utm.tif`, `mdt_utm.tif`, `ortomosaico_utm.tif`) incluyen compresion LZW, teselado interno y piramides (`overviews [2, 4, 8, 16]`) para carga instantanea.
 
 ### Reanudacion ante corte de luz o interrupcion
 Cada etapa escribe su progreso de forma atomica en `salidas\<trabajo>\checkpoint.json`. Para retomar exactamente donde se detuvo:
@@ -100,9 +106,11 @@ Formatos soportados: `id,x,y,z` (UTM) o `id,lat,lon,alt` (WGS84):
 | :--- | :--- | :--- | :--- | :---: | :---: |
 | **Hito 1** | `brighton_beach` (18 fotos, 4000x2250) | `colmap_cli_cuda` (`gpu_cuda`) | 18/18 (100%), 5,343 pts 3D | 11.23 s | 7,767 MB |
 | **Hito 1B** | Muestra real DJI FC6310R (40 fotos, 4864x3648) | `colmap_cli_cuda` (`gpu_cuda`) | 40/40 (100%), 55,164 pts 3D | 81.12 s | 9,129 MB |
-| **Hito 2** | SfM optimizado + Georref `EPSG:32719` (40 fotos) | `colmap_cli_cuda` (`spatial` + `single_camera`) | 40/40, 55,985 pts, `RMSE XY=0.27 m`, `LAS 1.4` | 94.00 s | 9,486 MB |
+| **Hito 2** | SfM optimizado + Georref `EPSG:32719` (40 fotos) | `OPENCV` + `pose_prior_mapper` (UTM cartesiano) | 40/40, 54,116 pts, **`RMSE Z=0.28 m`**, `RMSE 3D=0.55 m` | 108.2 s | 9,486 MB |
+| **Hito 2 (rapido)** | SfM global GPU `EPSG:32719` (40 fotos) | `OPENCV` + `global_mapper` (GLOMAP GPU) | 40/40, 53,146 pts, `RMSE XY=0.37 m`, `RMSE Z=1.11 m` | 61.2 s | 9,486 MB |
 | **Hito 3** | Nube densa MVS (`2000 px`, `geom_consistency=1`) | `colmap_mvs_cuda` (`gpu_cuda`) | **6,414,141 pts**, `165.74 pts/m2`, `3.87 ha`, `159 MB LAS` | 1116.33 s | 4,507 MB |
-| **Hito 4** | DSM + MDT + True Orthomosaic GeoTIFF (`10 cm/px`) | `airgrid_gis_nativo` (`rasterio` + `cv2`) | `2269x3040 px`, `EPSG:32719`, **100% cobertura** | **12.36 s** | CPU/RAM |
+| **Hito 4** | DSM + MDT + True Orthomosaic GeoTIFF (`10 cm/px`) | `airgrid_gis_nativo` (`rasterio` + `cv2` + overviews) | `2269x3040 px`, `EPSG:32719`, **100% cobertura** | **12.36 s** | CPU/RAM |
+| **E2E Rapido** | Pipeline completo `brighton_beach` (18 fotos) | `airgrid_engine.py --perfil rapido` | `18/18`, `EPSG:32615`, `712k pts` (`182.6 pts/m2`), DSM/MDT/Ortho `100%` | **127.2 s** | 8,240 MB |
 
 ## Estado de Desarrollo
 - [x] **Hito 1:** Entorno aislado nativo Windows + verificacion CUDA + SfM disperso basico.

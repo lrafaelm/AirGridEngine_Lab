@@ -7,6 +7,8 @@ import json
 import math
 import os
 import re
+import sqlite3
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -535,3 +537,90 @@ def cargar_gcps_csv(csv_path: Path, epsg_destino: int) -> list[dict[str, Any]]:
     if not gcps:
         raise ValueError(f"No se pudieron leer GCPs validos desde: {csv_path}")
     return gcps
+
+
+def extraer_parametros_camara_xmp(carpeta: Path) -> dict[str, Any] | None:
+    """Lee focal y centro optico calibrados desde XMP (si existen) para inicializar OPENCV."""
+    imagenes = sorted(
+        [
+            p
+            for p in carpeta.iterdir()
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+        ],
+        key=lambda p: p.name.lower(),
+    )
+    if not imagenes:
+        return None
+    primera = imagenes[0]
+    try:
+        with primera.open("rb") as fh:
+            cabecera = fh.read(131072)
+        i0 = cabecera.find(b"<x:xmpmeta")
+        i1 = cabecera.find(b"</x:xmpmeta>")
+        if i0 == -1 or i1 == -1 or i1 <= i0:
+            return None
+        xmp_text = cabecera[i0 : i1 + 12].decode("utf-8", errors="ignore")
+        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', xmp_text))
+        f_cal = _parse_float(attrs.get("drone-dji:CalibratedFocalLength"))
+        cx_cal = _parse_float(attrs.get("drone-dji:CalibratedOpticalCenterX"))
+        cy_cal = _parse_float(attrs.get("drone-dji:CalibratedOpticalCenterY"))
+        rtk_flag = to_ascii_clean(attrs.get("drone-dji:RtkFlag", ""))
+        if f_cal is None or cx_cal is None or cy_cal is None:
+            return None
+        return {
+            "fx": round(float(f_cal), 4),
+            "fy": round(float(f_cal), 4),
+            "cx": round(float(cx_cal), 4),
+            "cy": round(float(cy_cal), 4),
+            "rtk_flag": rtk_flag or None,
+        }
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def inyectar_priors_cartesianos_db(
+    db_path: Path,
+    poses_proyectadas: list[dict[str, Any]],
+    std_xy_m: float = 0.2,
+    std_z_m: float = 0.2,
+) -> int:
+    """Actualiza la tabla pose_priors de COLMAP con coordenadas cartesianas UTM locales."""
+    import pycolmap  # type: ignore[import-not-found]
+
+    ref_map = {p["nombre"]: p for p in poses_proyectadas}
+    cs_cartesian = int(pycolmap.PosePriorCoordinateSystem.CARTESIAN)
+    var_xy = float(std_xy_m) ** 2
+    var_z = float(std_z_m) ** 2
+    cov_blob = struct.pack(
+        "<9d",
+        var_xy, 0.0, 0.0,
+        0.0, var_xy, 0.0,
+        0.0, 0.0, var_z,
+    )
+
+    con = sqlite3.connect(str(db_path))
+    actualizadas = 0
+    try:
+        rows = con.execute("SELECT image_id, name FROM images").fetchall()
+        for img_id, name in rows:
+            nombre_limpio = to_ascii_clean(name)
+            pose = ref_map.get(nombre_limpio)
+            if pose is None:
+                continue
+            pos_blob = struct.pack(
+                "<3d",
+                float(pose["x_local"]),
+                float(pose["y_local"]),
+                float(pose["z_local"]),
+            )
+            cur = con.execute(
+                "UPDATE pose_priors SET position=?, position_covariance=?, coordinate_system=? "
+                "WHERE corr_data_id=?",
+                (pos_blob, cov_blob, cs_cartesian, int(img_id)),
+            )
+            if cur.rowcount > 0:
+                actualizadas += 1
+        con.commit()
+    finally:
+        con.close()
+    return actualizadas
