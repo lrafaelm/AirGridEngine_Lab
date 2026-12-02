@@ -81,13 +81,14 @@ def generar_dsm_desde_las(
     dsm_filled = dsm.copy()
     dsm_filled[~valid_raw] = np.nan
 
-    # Mascara valida: cierre morfologico para rellenar solo huecos internos pequenos
+    # Mascara valida: cierre morfologico + relleno de huecos internos cerrados (agua, tejados, bosque)
     kernel = cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE, (max_hueco_px * 2 + 1, max_hueco_px * 2 + 1)
     )
     valid_closed = cv2.morphologyEx(
         valid_raw.astype(np.uint8), cv2.MORPH_CLOSE, kernel
     ).astype(bool)
+    valid_closed = ndimage.binary_fill_holes(valid_closed)
 
     huecos = valid_closed & (~valid_raw)
     if np.any(huecos):
@@ -284,10 +285,10 @@ def generar_ortomosaico_true_ortho(
         trans = cfw[:, 3]
         cam_center = np.asarray(img.projection_center(), dtype=np.float64)
 
-        # Estimar radio de huella en el terreno usando altura sobre terreno medio
-        z_ref = float(np.median(dsm_ortho[valid_ortho])) - z0
-        alt_vuelo = max(20.0, abs(float(cam_center[2]) - z_ref))
-        radio_m = alt_vuelo * 1.15
+        # Estimar radio de huella en el terreno considerando relieve pronunciado
+        z_ref_low = float(np.percentile(dsm_ortho[valid_ortho], 5)) - z0
+        alt_vuelo = max(40.0, abs(float(cam_center[2]) - z_ref_low))
+        radio_m = alt_vuelo * 1.40
 
         c0 = max(0, int(math.floor((cam_center[0] - radio_m - (x_min - e0)) / ortho_gsd_m)))
         c1 = min(ortho_w, int(math.ceil((cam_center[0] + radio_m - (x_min - e0)) / ortho_gsd_m)))

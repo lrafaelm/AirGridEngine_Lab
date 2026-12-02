@@ -19,6 +19,10 @@ Todos los hitos del motor fotogrametrico nativo (sin Docker ni ODM) y la bateria
    - Detectado sesgo de escala vertical (`-21.2 m`) cuando `ba_refine_focal_length=1` dejaba derivar la focal en vuelos 100% nadir.
    - Corregido en `src/hito2_sfm_geo.py` (`--refinar-focal auto` fija la focal cuando existe `CalibratedFocalLength` en XMP): eliminados **`16.6 m`** de sesgo y **`std_z = 0.677 m`** frente al DSM de referencia de ODM.
 5. **Suite automatizada `src/tests_humo.py`:** `20/20` archivos `PASS` (sintaxis, ASCII puro, UTM, LAS 1.4, DSM/MDT/GCP, checkpoint).
+6. **Validacion multi-sensor sobre 3 lotes externos (691 fotos totales, 0 fallos):**
+   - **Lote 1 (`Sheffield Cross`, 172 fotos `DJI FC300S` + `gcp_file.txt`, `rapido`):** `172/172` (100%), `EPSG:32617`, `10.33M pts` (`238.7 pts/m2`), consistencia interna en los 5 GCPs de `0.17 m`, tiempo total `14m 15s`.
+   - **Lote 2 (`Miaoli Tuniu-River`, 271 fotos `DJI FC6310R` RTK FIJO, 24.6 ha, `rapido`):** `271/271` (100%), `EPSG:32651`, **`RMSE XY = 0.1115 m`**, `RMSE Z = 0.285 m`, `13.95M pts`, tiempo total `22m 01s`.
+   - **Lote 3 (`Waterbury`, 248 fotos `SONY DSC-WX220` no-DJI, 36.7 ha, `estandar`):** `231/248` (93.15%), `EPSG:32618`, `RMSE Z = 0.60 m`, `16.58M pts` (`411 MB LAS`), Ortomosaico `7205x13076 px` (`100%` cobertura con `binary_fill_holes` y piramides), tiempo total `51m 46s`.
 
 ## Contrato de Integracion en la App de AirGrid
 ```bat

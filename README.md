@@ -114,6 +114,9 @@ Formatos soportados: `id,x,y,z` (UTM) o `id,lat,lon,alt` (WGS84):
 | **E2E Estandar v1** | Pipeline completo muestra real (40 fotos, `EPSG:32719`) | `airgrid_engine.py --perfil estandar` | `40/40`, **`RMSE Z=0.38 m`**, **`7.93M pts`** (`174 pts/m2`), MVS 2.3x mas rapido | **643.1 s** | 9,913 MB |
 | **Escalado 162** | Vuelo real completo (162 fotos, 4864x3648) | `airgrid_engine.py --perfil rapido --hasta sfm` | **`162/162` (100%)**, `176,132 pts`, `408x408 m`, `RMSE Z=0.60 m` | **310.6 s** | 8,893 MB |
 | **Validacion vs ODM** | Contraste pixel a pixel DSM/MDT (4.47M px) + focal fija XMP | `OPENCV` + `ba_refine_focal_length=0` | `std_z = 0.677 m` frente a ODM, sesgo vertical reducido en `16.6 m` | 45.0 s | 8,900 MB |
+| **Lote 1 (GCP)** | `Sheffield Cross` (172 fotos `DJI FC300S` + 5 GCPs ODM) | `airgrid_engine.py --perfil rapido` | `172/172` (100%), `EPSG:32617`, `10.33M pts` (`238.7 pts/m2`), `std_gcp=0.17 m` | **14m 15s** | 9,302 MB |
+| **Lote 2 (RTK)** | `Miaoli Tuniu-River` (271 fotos `DJI FC6310R` **RTK FIJO**, 24.6 ha) | `airgrid_engine.py --perfil rapido` | `271/271` (100%), `EPSG:32651`, **`RMSE XY=0.11 m`**, `13.95M pts` (`346 MB LAS`) | **22m 01s** | 8,517 MB |
+| **Lote 3 (SONY)** | `Waterbury` (248 fotos `SONY DSC-WX220`, 36.7 ha, 1.3 km) | `airgrid_engine.py --perfil estandar` | `231/248` (93.1%), `EPSG:32618`, `16.58M pts` (`411 MB LAS`), Ortho `94.2 MP` `100%` | **51m 46s** | 8,917 MB |
 
 ## Estado de Desarrollo
 - [x] **Hito 1:** Entorno aislado nativo Windows + verificacion CUDA + SfM disperso basico.
