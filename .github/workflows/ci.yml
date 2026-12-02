@@ -1,0 +1,25 @@
+name: AirGrid Engine Lab CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-syntax:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Python syntax and pure ASCII compliance
+        shell: pwsh
+        run: |
+          python -m py_compile src/*.py
+          python -c "from pathlib import Path; files = list(Path('src').glob('*.py')) + [Path('README.md'), Path('README_LAB.md'), Path('requirements.txt'), Path('.gitignore'), Path('.gitattributes'), Path('setup_lab.bat')]; [f.read_text(encoding='utf-8').encode('ascii') for f in files if f.is_file()]; print('ASCII_AND_SYNTAX_OK:', len(files))"

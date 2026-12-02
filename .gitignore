@@ -1,0 +1,35 @@
+# Entorno Python y caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Binarios nativos, datasets, salidas y logs locales
+bin/
+datasets/
+salidas/
+logs/
+
+# Artefactos pesados o sensibles (proteccion adicional)
+*.db
+*.ply
+*.las
+*.laz
+*.obj
+*.zip
+*.7z
+*.tar.gz
+*.log
+*.env
+.env.*
+
+# IDEs y sistema operativo
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
