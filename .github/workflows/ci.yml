@@ -22,4 +22,4 @@ jobs:
         shell: pwsh
         run: |
           python -m py_compile src/*.py
-          python -c "from pathlib import Path; files = list(Path('src').glob('*.py')) + list(Path('.').glob('*.bat')) + [Path('README.md'), Path('README_LAB.md'), Path('requirements.txt'), Path('.gitignore'), Path('.gitattributes')]; [f.read_text(encoding='utf-8').encode('ascii') for f in files if f.is_file()]; print('ASCII_AND_SYNTAX_OK:', len(files))"
+          python -c "from pathlib import Path; files = list(Path('src').glob('*.py')) + list(Path('.').glob('*.bat')) + [Path('README.md'), Path('README_LAB.md'), Path('ESTADO_PROYECTO.md'), Path('requirements.txt'), Path('.gitignore'), Path('.gitattributes')]; [f.read_text(encoding='utf-8').encode('ascii') for f in files if f.is_file()]; print('ASCII_AND_SYNTAX_OK:', len(files))"

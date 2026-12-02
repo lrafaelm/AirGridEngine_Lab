@@ -286,6 +286,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Fuerza ejecucion en modo CPU.",
     )
+    parser.add_argument(
+        "--salida",
+        default=None,
+        help="Carpeta de salida explicita (defecto: salidas/hito2_geo_<timestamp>).",
+    )
     return parser.parse_args()
 
 
@@ -330,7 +335,11 @@ def main() -> int:
             matcher_mode = "exhaustive"
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_dir = SALIDAS_DIR / f"hito2_geo_{timestamp}"
+    output_dir = (
+        Path(args.salida).resolve()
+        if args.salida
+        else (SALIDAS_DIR / f"hito2_geo_{timestamp}")
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     metricas_path = output_dir / "metricas_airgrid.json"
 

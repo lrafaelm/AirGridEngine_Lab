@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -326,3 +328,210 @@ def exportar_nube_las(
             "rango_z_m": round(float(np.max(zs) - np.min(zs)), 2),
         },
     }
+
+
+_PLY_TYPE_MAP = {
+    "char": "i1",
+    "int8": "i1",
+    "uchar": "u1",
+    "uint8": "u1",
+    "short": "i2",
+    "int16": "i2",
+    "ushort": "u2",
+    "uint16": "u2",
+    "int": "i4",
+    "int32": "i4",
+    "uint": "u4",
+    "uint32": "u4",
+    "float": "f4",
+    "float32": "f4",
+    "double": "f8",
+    "float64": "f8",
+}
+
+
+def leer_ply_binario_rapido(ply_path: Path) -> np.ndarray:
+    """Lee un archivo PLY binary_little_endian en un structured array de NumPy."""
+    with ply_path.open("rb") as fh:
+        formato = None
+        num_vertices = 0
+        en_vertex = False
+        campos: list[tuple[str, str]] = []
+
+        while True:
+            raw_line = fh.readline()
+            if not raw_line:
+                raise ValueError("Cabecera PLY incompleta (sin end_header).")
+            line = raw_line.decode("ascii", errors="strict").strip()
+            if line == "end_header":
+                break
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "format":
+                formato = parts[1]
+            elif parts[0] == "element":
+                en_vertex = parts[1] == "vertex"
+                if en_vertex:
+                    num_vertices = int(parts[2])
+            elif parts[0] == "property" and en_vertex:
+                if parts[1] == "list":
+                    raise ValueError("Propiedades list no soportadas en vertex PLY.")
+                np_code = _PLY_TYPE_MAP.get(parts[1])
+                if np_code is None:
+                    raise ValueError(f"Tipo PLY no soportado: {parts[1]}")
+                campos.append((parts[2], "<" + np_code))
+
+        if formato != "binary_little_endian":
+            raise ValueError(f"Formato PLY no soportado para lectura rapida: {formato}")
+        if num_vertices <= 0:
+            raise ValueError("El archivo PLY no contiene vertices.")
+
+        dtype = np.dtype(campos)
+        data = np.fromfile(fh, dtype=dtype, count=num_vertices)
+        if len(data) != num_vertices:
+            raise ValueError(
+                f"Lectura PLY incompleta: esperados {num_vertices}, leidos {len(data)}."
+            )
+        return data
+
+
+def convertir_ply_densa_a_las(
+    ply_path: Path,
+    las_path: Path,
+    epsg: int,
+    offset_utm: dict[str, float],
+) -> dict[str, Any]:
+    """Convierte una nube densa PLY (local UTM) a LAS 1.4 UTM absoluto con CRS y calcula densidad."""
+    verts = leer_ply_binario_rapido(ply_path)
+    n_pts = int(len(verts))
+    if n_pts == 0:
+        raise RuntimeError("La nube densa PLY tiene 0 puntos.")
+
+    e0 = float(offset_utm["easting_0"])
+    n0 = float(offset_utm["northing_0"])
+    z0 = float(offset_utm["altitud_0"])
+
+    xs = verts["x"].astype(np.float64) + e0
+    ys = verts["y"].astype(np.float64) + n0
+    zs = verts["z"].astype(np.float64) + z0
+
+    header = laspy.LasHeader(point_format=2, version="1.4")
+    header.scales = np.array([0.001, 0.001, 0.001], dtype=np.float64)
+    header.offsets = np.array([e0, n0, z0], dtype=np.float64)
+    header.add_crs(CRS.from_epsg(epsg))
+
+    las = laspy.LasData(header)
+    las.x = xs
+    las.y = ys
+    las.z = zs
+
+    names = set(verts.dtype.names or ())
+    if {"red", "green", "blue"}.issubset(names):
+        las.red = verts["red"].astype(np.uint16) * 257
+        las.green = verts["green"].astype(np.uint16) * 257
+        las.blue = verts["blue"].astype(np.uint16) * 257
+
+    las.write(str(las_path))
+
+    # Estimacion real de superficie cubierta (malla de celdas 1 m x 1 m ocupadas)
+    cx = np.floor(xs - e0).astype(np.int64)
+    cy = np.floor(ys - n0).astype(np.int64)
+    celdas_packed = (cx << 32) ^ (cy & 0xFFFFFFFF)
+    superficie_m2 = float(len(np.unique(celdas_packed)))
+    densidad_pts_m2 = round(n_pts / superficie_m2, 2) if superficie_m2 > 0 else 0.0
+
+    x_min, x_max = float(np.min(xs)), float(np.max(xs))
+    y_min, y_max = float(np.min(ys)), float(np.max(ys))
+    z_min, z_max = float(np.min(zs)), float(np.max(zs))
+
+    return {
+        "puntos_densos": n_pts,
+        "superficie_cubierta_m2": round(superficie_m2, 2),
+        "densidad_pts_m2": densidad_pts_m2,
+        "bbox_utm": {
+            "easting_min": round(x_min, 3),
+            "easting_max": round(x_max, 3),
+            "northing_min": round(y_min, 3),
+            "northing_max": round(y_max, 3),
+            "z_min_m": round(z_min, 3),
+            "z_max_m": round(z_max, 3),
+        },
+        "dimensiones_m": {
+            "ancho_x_m": round(x_max - x_min, 2),
+            "largo_y_m": round(y_max - y_min, 2),
+            "rango_z_m": round(z_max - z_min, 2),
+        },
+    }
+
+
+def guardar_json_atomico(ruta: Path, data: dict[str, Any]) -> None:
+    """Guarda JSON en ASCII puro de forma atomica (.tmp + os.replace) ante cortes de luz."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = ruta.with_suffix(ruta.suffix + ".tmp")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=True)
+        fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, ruta)
+
+
+def cargar_gcps_csv(csv_path: Path, epsg_destino: int) -> list[dict[str, Any]]:
+    """Carga puntos de control (GCPs) desde CSV (id,x,y,z o id,lat,lon,alt) en UTM destino."""
+    if not csv_path.is_file():
+        raise FileNotFoundError(f"Archivo GCP no encontrado: {csv_path}")
+
+    gcps: list[dict[str, Any]] = []
+    transformer = Transformer.from_crs(
+        "EPSG:4326", f"EPSG:{epsg_destino}", always_xy=True
+    )
+
+    with csv_path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames:
+            raise ValueError("El archivo CSV de GCPs no tiene cabecera.")
+        cols = {c.strip().lower(): c for c in reader.fieldnames if c}
+
+        id_col = cols.get("id") or cols.get("nombre") or cols.get("gcp")
+        x_col = cols.get("x") or cols.get("easting") or cols.get("este")
+        y_col = cols.get("y") or cols.get("northing") or cols.get("norte")
+        lat_col = cols.get("lat") or cols.get("latitude") or cols.get("latitud")
+        lon_col = cols.get("lon") or cols.get("lng") or cols.get("longitude") or cols.get("longitud")
+        z_col = cols.get("z") or cols.get("alt") or cols.get("altura") or cols.get("elev") or cols.get("cota")
+
+        if z_col is None or ((x_col is None or y_col is None) and (lat_col is None or lon_col is None)):
+            raise ValueError(
+                "Cabecera GCP invalida. Use columnas (id,x,y,z) o (id,lat,lon,alt)."
+            )
+
+        for idx, row in enumerate(reader, start=1):
+            gcp_id = to_ascii_clean(row.get(id_col, f"GCP_{idx}")) if id_col else f"GCP_{idx}"
+            z_val = _parse_float(row.get(z_col))
+            if z_val is None:
+                continue
+            if x_col and y_col and row.get(x_col) and row.get(y_col):
+                e_val = _parse_float(row.get(x_col))
+                n_val = _parse_float(row.get(y_col))
+                if e_val is None or n_val is None:
+                    continue
+                easting, northing = float(e_val), float(n_val)
+            else:
+                lat_val = _parse_float(row.get(lat_col))
+                lon_val = _parse_float(row.get(lon_col))
+                if lat_val is None or lon_val is None:
+                    continue
+                easting, northing = transformer.transform(float(lon_val), float(lat_val))
+
+            gcps.append(
+                {
+                    "id": gcp_id,
+                    "easting": float(easting),
+                    "northing": float(northing),
+                    "z_m": float(z_val),
+                }
+            )
+
+    if not gcps:
+        raise ValueError(f"No se pudieron leer GCPs validos desde: {csv_path}")
+    return gcps
