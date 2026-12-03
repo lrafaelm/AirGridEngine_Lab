@@ -109,6 +109,11 @@ def parse_args() -> argparse.Namespace:
         help="Elimina dense/ tras exportar PLY y LAS para ahorrar espacio en disco.",
     )
     parser.add_argument(
+        "--forzar-cpu",
+        action="store_true",
+        help="Usa modo universal CPU / Apple Silicon (OpenMVS o nube SfM) sin requerir CUDA.",
+    )
+    parser.add_argument(
         "--salida",
         default=None,
         help="Carpeta de salida explicita (defecto: salidas/hito3_mvs_<timestamp>).",
@@ -145,13 +150,14 @@ def main() -> int:
             offset_data = json.load(fh)
 
     colmap_exe, colmap_cuda = localizar_colmap_cuda()
-    if colmap_exe is None or not colmap_cuda:
-        print("[ERROR] Hito 3 requiere COLMAP nativo compilado con CUDA en bin/colmap/.")
-        return 1
-
-    if consultar_vram_usada_mb() is None:
-        print("[ERROR] No se detecto GPU NVIDIA via nvidia-smi para PatchMatchStereo CUDA.")
-        return 1
+    gpu_cuda_ready = (
+        (not args.forzar_cpu)
+        and (colmap_exe is not None)
+        and colmap_cuda
+        and (consultar_vram_usada_mb() is not None)
+    )
+    motor_usado = "colmap_mvs_cuda" if gpu_cuda_ready else "airgrid_cpu_mvs_fallback"
+    modo_usado = "gpu_cuda" if gpu_cuda_ready else "cpu_universal"
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = (
@@ -172,7 +178,10 @@ def main() -> int:
         shutil.copy2(offset_src_path, output_dir / "offset_utm.json")
 
     print("============================================================")
-    print("  AIRGRID ENGINE LAB - HITO 3: NUBE DENSA MVS (GPU CUDA)")
+    print(
+        "  AIRGRID ENGINE LAB - HITO 3: NUBE DENSA MVS "
+        + ("(GPU CUDA)" if gpu_cuda_ready else "(MODO UNIVERSAL CPU / APPLE SILICON)")
+    )
     print("============================================================")
     print(f"Origen SfM:       {sfm_dir}")
     print(f"Imagenes:         {image_dir}")
@@ -180,7 +189,9 @@ def main() -> int:
     print(
         f"Parametros MVS:   max_image_size={args.max_image_size}, "
         f"geom_consistency={args.geom_consistency}, "
-        f"min_num_pixels={args.min_num_pixels}, cache_gb={args.cache_size}"
+        f"min_num_pixels={args.min_num_pixels}, window_step={args.window_step}, "
+        f"num_iterations={args.num_iterations}, num_src={args.num_src_images}, "
+        f"cache_gb={args.cache_size}"
     )
 
     monitor = MonitorVRAM(intervalo_seg=0.5)
@@ -193,80 +204,137 @@ def main() -> int:
     las_stats: dict[str, Any] | None = None
 
     try:
-        # 1. image_undistorter
-        t0 = time.perf_counter()
-        cmd_undist = [
-            str(colmap_exe),
-            "image_undistorter",
-            "--image_path",
-            str(image_dir),
-            "--input_path",
-            str(sparse_geo_dir),
-            "--output_path",
-            str(dense_dir),
-            "--output_type",
-            "COLMAP",
-            "--max_image_size",
-            str(args.max_image_size),
-            "--num_patch_match_src_images",
-            str(args.num_src_images),
-        ]
-        ejecutar_comando_colmap(cmd_undist, log_path, "image_undistorter")
-        tiempos["image_undistorter_seg"] = round(time.perf_counter() - t0, 2)
+        if gpu_cuda_ready and colmap_exe is not None:
+            # 1. image_undistorter
+            t0 = time.perf_counter()
+            cmd_undist = [
+                str(colmap_exe),
+                "image_undistorter",
+                "--image_path",
+                str(image_dir),
+                "--input_path",
+                str(sparse_geo_dir),
+                "--output_path",
+                str(dense_dir),
+                "--output_type",
+                "COLMAP",
+                "--max_image_size",
+                str(args.max_image_size),
+                "--num_patch_match_src_images",
+                str(args.num_src_images),
+            ]
+            ejecutar_comando_colmap(cmd_undist, log_path, "image_undistorter")
+            tiempos["image_undistorter_seg"] = round(time.perf_counter() - t0, 2)
 
-        # 2. patch_match_stereo (GPU CUDA)
-        t0 = time.perf_counter()
-        cmd_pm = [
-            str(colmap_exe),
-            "patch_match_stereo",
-            "--workspace_path",
-            str(dense_dir),
-            "--workspace_format",
-            "COLMAP",
-            "--PatchMatchStereo.gpu_index",
-            "0",
-            "--PatchMatchStereo.max_image_size",
-            str(args.max_image_size),
-            "--PatchMatchStereo.geom_consistency",
-            str(args.geom_consistency),
-            "--PatchMatchStereo.window_radius",
-            str(args.window_radius),
-            "--PatchMatchStereo.window_step",
-            str(args.window_step),
-            "--PatchMatchStereo.num_iterations",
-            str(args.num_iterations),
-            "--PatchMatchStereo.cache_size",
-            str(args.cache_size),
-        ]
-        ejecutar_comando_colmap(cmd_pm, log_path, "patch_match_stereo")
-        tiempos["patch_match_stereo_seg"] = round(time.perf_counter() - t0, 2)
+            # 2. patch_match_stereo (GPU CUDA)
+            t0 = time.perf_counter()
+            cmd_pm = [
+                str(colmap_exe),
+                "patch_match_stereo",
+                "--workspace_path",
+                str(dense_dir),
+                "--workspace_format",
+                "COLMAP",
+                "--PatchMatchStereo.gpu_index",
+                "0",
+                "--PatchMatchStereo.max_image_size",
+                str(args.max_image_size),
+                "--PatchMatchStereo.geom_consistency",
+                str(args.geom_consistency),
+                "--PatchMatchStereo.window_radius",
+                str(args.window_radius),
+                "--PatchMatchStereo.window_step",
+                str(args.window_step),
+                "--PatchMatchStereo.num_iterations",
+                str(args.num_iterations),
+                "--PatchMatchStereo.cache_size",
+                str(args.cache_size),
+            ]
+            ejecutar_comando_colmap(cmd_pm, log_path, "patch_match_stereo")
+            tiempos["patch_match_stereo_seg"] = round(time.perf_counter() - t0, 2)
 
-        # 3. stereo_fusion -> PLY
-        t0 = time.perf_counter()
-        input_type = "geometric" if args.geom_consistency == 1 else "photometric"
-        cmd_fuse = [
-            str(colmap_exe),
-            "stereo_fusion",
-            "--workspace_path",
-            str(dense_dir),
-            "--workspace_format",
-            "COLMAP",
-            "--input_type",
-            input_type,
-            "--output_type",
-            "PLY",
-            "--output_path",
-            str(ply_path),
-            "--StereoFusion.min_num_pixels",
-            str(args.min_num_pixels),
-            "--StereoFusion.cache_size",
-            str(args.cache_size),
-        ]
-        ejecutar_comando_colmap(cmd_fuse, log_path, "stereo_fusion")
-        tiempos["stereo_fusion_seg"] = round(time.perf_counter() - t0, 2)
+            # 3. stereo_fusion -> PLY
+            t0 = time.perf_counter()
+            input_type = "geometric" if args.geom_consistency == 1 else "photometric"
+            cmd_fuse = [
+                str(colmap_exe),
+                "stereo_fusion",
+                "--workspace_path",
+                str(dense_dir),
+                "--workspace_format",
+                "COLMAP",
+                "--input_type",
+                input_type,
+                "--output_type",
+                "PLY",
+                "--output_path",
+                str(ply_path),
+                "--StereoFusion.min_num_pixels",
+                str(args.min_num_pixels),
+                "--StereoFusion.cache_size",
+                str(args.cache_size),
+            ]
+            ejecutar_comando_colmap(cmd_fuse, log_path, "stereo_fusion")
+            tiempos["stereo_fusion_seg"] = round(time.perf_counter() - t0, 2)
+        else:
+            # Modo universal sin CUDA (macOS Apple Silicon / Windows AMD / Intel / Ligero)
+            t0 = time.perf_counter()
+            openmvs_iface = shutil.which("InterfaceCOLMAP")
+            openmvs_dense = shutil.which("DensifyPointCloud")
+            used_openmvs = False
+
+            if openmvs_iface and openmvs_dense and colmap_exe is not None:
+                try:
+                    print("[INFO] Sin CUDA NVIDIA: ejecutando densificacion nativa OpenMVS (CPU/OpenMP)...")
+                    ejecutar_comando_colmap(
+                        [
+                            str(colmap_exe),
+                            "image_undistorter",
+                            "--image_path",
+                            str(image_dir),
+                            "--input_path",
+                            str(sparse_geo_dir),
+                            "--output_path",
+                            str(dense_dir),
+                            "--output_type",
+                            "COLMAP",
+                            "--max_image_size",
+                            str(args.max_image_size),
+                        ],
+                        log_path,
+                        "image_undistorter_cpu",
+                    )
+                    mvs_scene = dense_dir / "scene.mvs"
+                    mvs_dense = dense_dir / "scene_dense.mvs"
+                    ejecutar_comando_colmap(
+                        [openmvs_iface, "-i", str(dense_dir), "-o", str(mvs_scene), "--image-folder", str(dense_dir / "images")],
+                        log_path,
+                        "openmvs_interface",
+                    )
+                    ejecutar_comando_colmap(
+                        [openmvs_dense, str(mvs_scene), "-o", str(mvs_dense), "--resolution-level", "2", "--number-views-fuse", "2"],
+                        log_path,
+                        "openmvs_densify",
+                    )
+                    cand_ply = dense_dir / "scene_dense.ply"
+                    if cand_ply.is_file() and cand_ply.stat().st_size > 0:
+                        shutil.copy2(cand_ply, ply_path)
+                        motor_usado = "openmvs_cpu_native"
+                        modo_usado = "cpu_openmvs"
+                        used_openmvs = True
+                except Exception as omvs_exc:  # noqa: BLE001
+                    print(f"[AVISO] OpenMVS CPU no pudo completar ({omvs_exc}); usando nube SfM.")
+
+            if not used_openmvs:
+                sfm_ply = sfm_dir / "nube_dispersa_local_utm.ply"
+                if not sfm_ply.is_file() or sfm_ply.stat().st_size == 0:
+                    raise RuntimeError("No existe nube_dispersa_local_utm.ply en Hito 2 para continuar en modo CPU.")
+                print("[INFO] Modo CPU Ligero / Apple Silicon: usando nube 3D georreferenciada de SfM.")
+                shutil.copy2(sfm_ply, ply_path)
+            tiempos["mvs_cpu_universal_seg"] = round(time.perf_counter() - t0, 2)
 
         if not ply_path.is_file() or ply_path.stat().st_size == 0:
-            raise RuntimeError("stereo_fusion no genero un archivo PLY valido.")
+            raise RuntimeError("No se genero un archivo PLY valido en Hito 3.")
 
         # 4. Exportacion LAS 1.4 UTM + densidad
         if offset_data is not None and offset_data.get("epsg") is not None:
@@ -305,8 +373,8 @@ def main() -> int:
 
     metricas: dict[str, Any] = {
         "hito": "hito3_mvs_densa",
-        "motor": "colmap_mvs_cuda",
-        "modo_ejecucion": "gpu_cuda",
+        "motor": motor_usado,
+        "modo_ejecucion": modo_usado,
         "estado": estado,
         "origen_sfm": str(sfm_dir),
         "carpeta_entrada": str(image_dir),

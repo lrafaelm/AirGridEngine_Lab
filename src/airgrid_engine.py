@@ -19,15 +19,32 @@ SRC_DIR = ROOT_DIR / "src"
 SALIDAS_DIR = ROOT_DIR / "salidas"
 
 PERFILES: dict[str, dict[str, Any]] = {
+    "ligero": {
+        "camera_model": "OPENCV",
+        "mapper": "global",
+        "sfm_max_image_size": 2000,
+        "mvs_max_image_size": 1200,
+        "mvs_geom_consistency": 0,
+        "mvs_min_num_pixels": 2,
+        "mvs_window_step": 2,
+        "mvs_num_iterations": 3,
+        "mvs_num_src_images": 6,
+        "mvs_cache_size": 4,
+        "dsm_gsd_cm": 20.0,
+        "ortho_gsd_cm": 20.0,
+        "radio_mdt_m": 3.0,
+    },
     "rapido": {
         "camera_model": "OPENCV",
         "mapper": "global",
+        "sfm_max_image_size": 0,
         "mvs_max_image_size": 1600,
         "mvs_geom_consistency": 0,
         "mvs_min_num_pixels": 3,
         "mvs_window_step": 2,
         "mvs_num_iterations": 3,
         "mvs_num_src_images": 8,
+        "mvs_cache_size": 8,
         "dsm_gsd_cm": 15.0,
         "ortho_gsd_cm": 15.0,
         "radio_mdt_m": 3.0,
@@ -35,12 +52,14 @@ PERFILES: dict[str, dict[str, Any]] = {
     "estandar": {
         "camera_model": "OPENCV",
         "mapper": "pose_prior",
+        "sfm_max_image_size": 0,
         "mvs_max_image_size": 2000,
         "mvs_geom_consistency": 1,
         "mvs_min_num_pixels": 3,
         "mvs_window_step": 2,
         "mvs_num_iterations": 4,
         "mvs_num_src_images": 10,
+        "mvs_cache_size": 16,
         "dsm_gsd_cm": 10.0,
         "ortho_gsd_cm": 10.0,
         "radio_mdt_m": 3.0,
@@ -48,12 +67,14 @@ PERFILES: dict[str, dict[str, Any]] = {
     "alta": {
         "camera_model": "OPENCV",
         "mapper": "pose_prior",
+        "sfm_max_image_size": 0,
         "mvs_max_image_size": 3200,
         "mvs_geom_consistency": 1,
         "mvs_min_num_pixels": 4,
         "mvs_window_step": 1,
         "mvs_num_iterations": 5,
         "mvs_num_src_images": 16,
+        "mvs_cache_size": 16,
         "dsm_gsd_cm": 5.0,
         "ortho_gsd_cm": 5.0,
         "radio_mdt_m": 3.0,
@@ -368,6 +389,8 @@ def main() -> int:
                     "--mapper",
                     str(params.get("mapper", "auto")),
                 ]
+                if params.get("sfm_max_image_size"):
+                    cmd_sfm += ["--max-image-size", str(params["sfm_max_image_size"])]
                 if ckpt.get("epsg"):
                     cmd_sfm += ["--epsg", str(ckpt["epsg"])]
                 if ckpt.get("forzar_cpu"):
@@ -410,7 +433,11 @@ def main() -> int:
                     str(params.get("mvs_num_iterations", 4)),
                     "--num-src-images",
                     str(params.get("mvs_num_src_images", 10)),
+                    "--cache-size",
+                    str(params.get("mvs_cache_size", 16)),
                 ]
+                if ckpt.get("forzar_cpu"):
+                    cmd_mvs += ["--forzar-cpu"]
                 if ckpt.get("limpiar_intermedios"):
                     cmd_mvs += ["--limpiar-intermedios"]
                 dur = ejecutar_subproceso(cmd_mvs, "mvs_densa")

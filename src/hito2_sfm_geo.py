@@ -76,6 +76,7 @@ def ejecutar_pipeline_colmap(
     prior_std_z: float,
     max_error_alineado: float,
     refinar_focal: bool,
+    max_image_size: int = 0,
 ) -> dict[str, Any]:
     """Ejecuta el pipeline COLMAP completo (SfM + georreferenciacion UTM + export PLY)."""
     db_path = output_dir / "database.db"
@@ -111,6 +112,8 @@ def ejecutar_pipeline_colmap(
     ]
     if camera_params_csv:
         cmd_extract += ["--ImageReader.camera_params", camera_params_csv]
+    if max_image_size and max_image_size > 0:
+        cmd_extract += ["--FeatureExtraction.max_image_size", str(int(max_image_size))]
     if usar_gpu:
         cmd_extract += ["--FeatureExtraction.gpu_index", "0"]
     ejecutar_comando_colmap(cmd_extract, log_path, "feature_extractor")
@@ -404,6 +407,12 @@ def parse_args() -> argparse.Namespace:
         help="Umbral RANSAC en metros para model_aligner (defecto: 5.0).",
     )
     parser.add_argument(
+        "--max-image-size",
+        type=int,
+        default=0,
+        help="Resolucion maxima opcional en pixeles para extraccion SIFT (0=nativa).",
+    )
+    parser.add_argument(
         "--forzar-cpu",
         action="store_true",
         help="Fuerza ejecucion en modo CPU.",
@@ -561,6 +570,7 @@ def main() -> int:
                 prior_std_z=prior_std_z,
                 max_error_alineado=args.max_error_alineado,
                 refinar_focal=refinar_focal,
+                max_image_size=args.max_image_size,
             )
             estado = "ok"
         except Exception as exc:  # noqa: BLE001
@@ -593,6 +603,7 @@ def main() -> int:
                 prior_std_z=prior_std_z,
                 max_error_alineado=args.max_error_alineado,
                 refinar_focal=refinar_focal,
+                max_image_size=args.max_image_size,
             )
             estado = "ok"
         except Exception as exc:  # noqa: BLE001

@@ -182,16 +182,26 @@ class MonitorVRAM:
 
 
 def localizar_colmap_cuda() -> tuple[Path | None, bool]:
-    """Localiza colmap.exe en bin/colmap y verifica si fue compilado con CUDA."""
+    """Localiza COLMAP nativo en Windows (bin/colmap), macOS (Homebrew/PATH) o Linux y verifica CUDA."""
     candidatos = [
         BIN_COLMAP_DIR / "bin" / "colmap.exe",
         BIN_COLMAP_DIR / "colmap.exe",
+        BIN_COLMAP_DIR / "bin" / "colmap",
+        ROOT_DIR.parent / "AirGridEngine_Lab" / "bin" / "colmap" / "bin" / "colmap.exe",
+        ROOT_DIR.parent.parent / "AirGridEngine_Lab" / "bin" / "colmap" / "bin" / "colmap.exe",
+        Path("/opt/homebrew/bin/colmap"),
+        Path("/usr/local/bin/colmap"),
+        Path("/usr/bin/colmap"),
     ]
     exe: Path | None = None
     for ruta in candidatos:
         if ruta.is_file():
             exe = ruta
             break
+    if exe is None:
+        encontrado = shutil.which("colmap")
+        if encontrado:
+            exe = Path(encontrado)
     if exe is None:
         return None, False
 
